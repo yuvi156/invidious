@@ -155,46 +155,18 @@ module Invidious::Routes::Feeds
 
     params = HTTP::Params.parse(env.params.query["params"]? || "")
 
-    namespaces = {
-      "yt"      => "http://www.youtube.com/xml/schemas/2015",
-      "media"   => "http://search.yahoo.com/mrss/",
-      "default" => "http://www.w3.org/2005/Atom",
-    }
-
-    response = YT_POOL.client &.get("/feeds/videos.xml?channel_id=#{ucid}")
-    return Errors.error_atom(404, NotFoundException.new("Channel does not exist.")) if response.status_code == 404
-    rss = XML.parse(response.body)
-
-    videos = rss.xpath_nodes("//default:feed/default:entry", namespaces).map do |entry|
-      video_id = entry.xpath_node("yt:videoId", namespaces).not_nil!.content
-      title = entry.xpath_node("default:title", namespaces).not_nil!.content
-
-      published = Time.parse_rfc3339(entry.xpath_node("default:published", namespaces).not_nil!.content)
-      updated = Time.parse_rfc3339(entry.xpath_node("default:updated", namespaces).not_nil!.content)
-
-      author = entry.xpath_node("default:author/default:name", namespaces).not_nil!.content
-      video_ucid = entry.xpath_node("yt:channelId", namespaces).not_nil!.content
-      description_html = entry.xpath_node("media:group/media:description", namespaces).not_nil!.to_s
-      views = entry.xpath_node("media:group/media:community/media:statistics", namespaces).not_nil!.["views"].to_i64
-
-      SearchVideo.new({
-        title:              title,
-        id:                 video_id,
-        author:             author,
-        ucid:               video_ucid,
-        published:          published,
-        views:              views,
-        description_html:   description_html,
-        length_seconds:     0,
-        premiere_timestamp: nil,
-        author_verified:    false,
-        author_thumbnail:   nil,
-        badges:             VideoBadges::None,
-      })
+    begin
+      about = Invidious::Channels::About.get_about_info(ucid)
+    rescue ex : NotFoundException
+      return Errors.error_atom(404, ex)
+    rescue ex : ChannelRedirect
+      return env.redirect env.request.resource.gsub(ucid, ex.channel_id)
     end
 
-    author = ""
-    author = videos[0].author if videos.size > 0
+    author = about.author
+    videos = Invidious::Channels::Uploads.for_channel(about).recent do |ids|
+      Invidious::Database::ChannelVideos.select(ids).to_h { |video| {video.id, video.published} }
+    end
 
     XML.build(indent: "  ", encoding: "UTF-8") do |xml|
       xml.element("feed", "xmlns:yt": "http://www.youtube.com/xml/schemas/2015",
