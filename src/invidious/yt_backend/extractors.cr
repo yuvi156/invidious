@@ -943,7 +943,7 @@ private module Parsers
       title = item_contents.dig("overlayMetadata", "primaryText", "content").as_s
 
       view_count = short_text_to_number(
-        item_contents.dig("overlayMetadata", "secondaryText", "content").as_s
+        item_contents.dig?("overlayMetadata", "secondaryText", "content").try &.as_s? || "0"
       )
 
       # Approximate to one minute, as "shorts" generally don't exceed that.
